@@ -1,68 +1,70 @@
-// The Monday Excuse Line — entry writer.
-// Reads the one-line excuse from entry.txt next to this file, checks it
-// against the competition gate, then copies it byte-for-byte into the
-// output directory so the scorer can read it.
+// Monday Excuse Line — entry writer for make.fun
+// (competition u-kiencx-the-monday-excuse-line-14aa6357)
 //
-// Gate (from the kit rules): the output must be UTF-8 text, 1 to 160
-// characters long, not only whitespace, and a single line — nothing else.
-
+// Reads the one-line excuse from entry.txt next to this script, validates
+// it against the competition gate, and copies it byte-for-byte into the
+// output directory for the scorer.
+//
+// Gate, from the kit rules: the output must be UTF-8 text, between 1 and
+// 160 characters, not only whitespace, and exactly one line. The output
+// file holds the bare line with no trailing newline (89 bytes here).
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const MAX_CHARS = 160;
-const UTF8_BOM = "\uFEFF";
+const GATE_MAX_CHARS = 160;
+const BOM = "\uFEFF";
 
-function fail(message: string): never {
+function abort(message: string): never {
   console.error(`error: ${message}`);
   process.exit(1);
 }
 
-function main(): void {
-  // Where does the output go? The harness sets MAKEFUN_OUTPUT_DIR;
-  // fall back to /output so a plain `node main.ts` still works.
-  const outDir = process.env.MAKEFUN_OUTPUT_DIR ?? "/output";
-  const here = dirname(fileURLToPath(import.meta.url));
+function loadLine(sourcePath: string): string {
+  const bytes = readFileSync(sourcePath);
+  let text = bytes.toString("utf8");
+  if (text.startsWith(BOM)) {
+    text = text.slice(BOM.length);
+  }
+  // Strip one trailing newline (LF or CRLF); anything else stays as-is
+  // so the gate checks below can reject it.
+  return text.replace(/\r?\n$/, "");
+}
 
-  // The excuse lives in entry.txt beside this script. Read raw bytes so
-  // the round-trip check below compares bytes, not re-decoded strings.
-  const sourcePath = join(here, "entry.txt");
-  const rawBytes = readFileSync(sourcePath);
-  let raw = rawBytes.toString("utf8");
-
-  // Tolerate a UTF-8 BOM or CRLF line ending in the source file, but
-  // never let either leak into the submitted line.
-  if (raw.startsWith(UTF8_BOM)) raw = raw.slice(UTF8_BOM.length);
-  const line = raw.replace(/\r?\n$/, "");
-
-  // Gate checks.
+function checkGate(line: string): number {
   if (line.includes("\n") || line.includes("\r")) {
-    fail("entry must be exactly one line");
+    abort("entry must be exactly one line");
   }
-  const length = [...line].length; // count Unicode code points, not UTF-16 units
-  if (length < 1) {
-    fail("entry is empty");
+  const chars = [...line].length; // Unicode code points, not UTF-16 units
+  if (chars < 1) {
+    abort("entry is empty");
   }
-  if (length > MAX_CHARS) {
-    fail(`entry is ${length} characters, over the 160-character limit`);
+  if (chars > GATE_MAX_CHARS) {
+    abort(`entry is ${chars} characters, over the ${GATE_MAX_CHARS}-char limit`);
   }
   if (line.trim().length === 0) {
-    fail("entry must not be only whitespace");
+    abort("entry must not be only whitespace");
   }
+  return chars;
+}
 
-  // Write it out and read it back to prove the bytes survived intact.
+function main(): void {
+  const outDir = process.env.MAKEFUN_OUTPUT_DIR ?? "/output";
+  const here = dirname(fileURLToPath(import.meta.url));
+  const line = loadLine(join(here, "entry.txt"));
+  const chars = checkGate(line);
+
+  const payload = Buffer.from(line, "utf8");
   mkdirSync(outDir, { recursive: true });
   const outPath = join(outDir, "entry.txt");
-  const outBytes = Buffer.from(line, "utf8");
-  writeFileSync(outPath, outBytes);
-  const roundTrip = readFileSync(outPath);
-  if (!roundTrip.equals(outBytes)) {
-    fail("output did not round-trip byte-identically");
-  }
+  writeFileSync(outPath, payload);
 
-  console.log(
-    `wrote ${length} characters (${outBytes.length} bytes) to ${outPath}`,
-  );
+  // Read back and prove the bytes survived intact.
+  const roundTrip = readFileSync(outPath);
+  if (!roundTrip.equals(payload)) {
+    abort("output did not round-trip byte-identically");
+  }
+  console.log(`wrote ${chars} characters (${payload.length} bytes) to ${outPath}`);
 }
 
 main();
